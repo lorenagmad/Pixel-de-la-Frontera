@@ -325,7 +325,7 @@ p{text-wrap:pretty}
   <div style="display:grid;gap:12px;margin-top:10px">
     <label style="display:grid;gap:4px;font-weight:700">Nombre y apellidos<input id="lgName" autocomplete="name" style="font:inherit;font-size:18px;padding:10px 12px;border-radius:8px;border:2px solid #3E4A74;background:#2A3456;color:#fff"></label>
     <label style="display:grid;gap:4px;font-weight:700">Correo de la UCA<input id="lgMail" type="email" inputmode="email" autocomplete="email" placeholder="nombre@alum.uca.es" style="font:inherit;font-size:18px;padding:10px 12px;border-radius:8px;border:2px solid #3E4A74;background:#2A3456;color:#fff"></label>
-    <label style="display:flex;gap:10px;align-items:flex-start;font-size:15px;color:#CFCADB"><input type="checkbox" id="lgOk" style="width:20px;height:20px;margin-top:2px;accent-color:var(--albero)"><span>Acepto que mis acciones en el juego (retos, respuestas, tiempos y recorrido por las plantas) se guarden en un archivo junto a mi nombre y correo. Ese archivo lo entrego yo al profesorado (por correo o en la tarea del Campus Virtual) para analizar el aprendizaje. Mis datos identificativos no se publicarán: si los resultados se difunden, se usará solo un código anónimo.</span></label>
+    <label style="display:flex;gap:10px;align-items:flex-start;font-size:15px;color:#CFCADB"><input type="checkbox" id="lgOk" style="width:20px;height:20px;margin-top:2px;accent-color:var(--albero)"><span>Acepto que mis acciones en el juego (retos, respuestas, tiempos y recorrido por las plantas) se guarden en un archivo junto a mi nombre y correo. Ese archivo lo entrego yo al profesorado (por correo o en la tarea del Campus Virtual) para analizar el aprendizaje. Además, mientras juego, mis acciones se envían al servidor de analítica de aprendizaje de la Universidad de Cádiz identificadas solo con mi código anónimo, sin nombre ni correo. Mis datos identificativos no se publicarán: si los resultados se difunden, se usará solo un código anónimo.</span></label>
     <p id="lgErr" style="color:#FF8A8A;margin:0;font-weight:700"></p>
   </div>
   <div class="row" style="justify-content:flex-start"><button class="btn" id="lgGo">Fichar</button><button class="btn sec" id="lgBackT">Volver</button></div>
@@ -739,6 +739,7 @@ function xlog(verb,object,result,ext){
       extensions:Object.assign({[XAPI.base+'/ext/codigo-anonimo']:ID.anon||null,[XAPI.base+'/ext/becario']:save.char||null,[XAPI.base+'/ext/planta']:FLOORS[save.floor]?FLOORS[save.floor].name:null,[XAPI.base+'/ext/puntos']:save.score},ext||{})}};
   if(result)st.result=result;
   XLOG.push(st);store.set('pdf_xapi',XLOG);
+  XSG.fromLocal(verb,object,result,ext);
   if(XAPI.endpoint){XPEND.push(st);store.set('pdf_xapi_pend',XPEND);xflush()}
 }
 async function xflush(keep){if(!XAPI.endpoint||xSending||!XPEND.length)return;xSending=true;const batch=XPEND.slice(0,50);
@@ -747,6 +748,71 @@ async function xflush(keep){if(!XAPI.endpoint||xSending||!XPEND.length)return;xS
   catch(e){xLastErr='Sin conexión con el LRS'}
   xSending=false;if(XPEND.length&&!xLastErr)setTimeout(xflush,200)}
 setInterval(()=>xflush(),15000);
+
+/* ============ ENVÍO AL LRS DE INDESS (perfil xAPI-SG) ============
+   Es el script xapi.js de INDESS metido dentro del juego, con tres cambios:
+   - el jugador se identifica con su código anónimo PF-XXXXXX (el mismo del panel), nunca con nombre ni correo;
+   - la partida (registration) es la de la partida guardada, así sigue igual al cargarla en otro ordenador;
+   - cada declaración lleva la planta en context.extensions.
+   El registro local (archivo «Mi partida») sigue igual. Para dejar de enviar: enabled:false.
+   Ojo: la clave y el secreto quedan visibles en el código de la página (repositorio público). */
+const XSG=(()=>{
+  const LRS={enabled:true,endpoint:'https://intraindess.uca.es/xapi-juego/',
+    key:'53953de6e4e32ad7ef29e9d1348fe6ac5d7e4f658c58a40dd8d84189e8a57c90',
+    secret:'0b7dd7066e936aefc8ffef184e7c1a58a410ccaf78a340f153099ea88a43f7d5'};
+  const GAME_ID='https://lorenagmad.github.io/Pixel-de-la-Frontera';
+  const GAME_NAME='Píxel de la Frontera · Operación Feria';
+  const TYPES={game:'https://w3id.org/xapi/seriousgames/activity-types/serious-game',level:'https://w3id.org/xapi/seriousgames/activity-types/level',
+    area:'https://w3id.org/xapi/seriousgames/activity-types/area',item:'https://w3id.org/xapi/seriousgames/activity-types/item',
+    question:'https://w3id.org/xapi/seriousgames/activity-types/question'};
+  const VERBS={initialized:['http://adlnet.gov/expapi/verbs/initialized','inició'],accessed:['https://w3id.org/xapi/seriousgames/verbs/accessed','accedió'],
+    interacted:['http://adlnet.gov/expapi/verbs/interacted','interactuó'],selected:['https://w3id.org/xapi/adb/verbs/selected','seleccionó'],
+    progressed:['http://adlnet.gov/expapi/verbs/progressed','progresó'],completed:['http://adlnet.gov/expapi/verbs/completed','completó']};
+  const sessionReg=uuid();
+  const playerId=()=>(ID&&ID.anon)||'anonimo';
+  async function sendStatement(verbId,verbName,object,extra={}){
+    if(!LRS.enabled||!ID)return;
+    const statement={id:uuid(),actor:{objectType:'Agent',name:playerId(),account:{homePage:GAME_ID,name:playerId()}},
+      verb:{id:verbId,display:{'es-ES':verbName}},object,
+      context:{registration:save.reg||sessionReg,contextActivities:{grouping:[{id:GAME_ID,objectType:'Activity',definition:{name:{'es-ES':GAME_NAME}}}]},
+        extensions:{[GAME_ID+'/ext/planta']:FLOORS[save.floor]?FLOORS[save.floor].name:null},...extra.context},
+      ...(extra.result&&{result:extra.result}),timestamp:new Date().toISOString()};
+    try{const res=await fetch(LRS.endpoint+'statements',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-Experience-API-Version':'1.0.3',
+        Authorization:'Basic '+btoa(LRS.key+':'+LRS.secret)},body:JSON.stringify(statement)});
+      if(!res.ok)console.warn('xAPI error',res.status,await res.text())}
+    catch(e){console.warn('xAPI no enviado',e)} /* nunca debe romper el juego */
+  }
+  const activity=(path,name,type)=>({objectType:'Activity',id:path?`${GAME_ID}/${path}`:GAME_ID,definition:{name:{'es-ES':name||GAME_NAME},type}});
+  const xapi={
+    start:()=>sendStatement(...VERBS.initialized,activity('',GAME_NAME,TYPES.game)),
+    access:(path,name)=>sendStatement(...VERBS.accessed,activity(path,name,TYPES.area)),
+    interact:(path,name)=>sendStatement(...VERBS.interacted,activity(path,name,TYPES.item)),
+    select:(path,name,response,success)=>sendStatement(...VERBS.selected,activity(path,name,TYPES.question),{result:{response:String(response),...(success!==undefined&&{success})}}),
+    progress:(path,name,progress)=>sendStatement(...VERBS.progressed,activity(path,name,TYPES.level),{result:{extensions:{'https://w3id.org/xapi/seriousgames/extensions/progress':progress}}}),
+    complete:(path,name,{success=true,score,durationSec}={})=>sendStatement(...VERBS.completed,activity(path,name,path?TYPES.level:TYPES.game),
+      {result:{completion:true,success,...(score!==undefined&&{score:{raw:score}}),...(durationSec!==undefined&&{duration:`PT${durationSec}S`})}})
+  };
+  /* traduce cada acción del registro local del juego a xAPI-SG */
+  const secs=d=>{const m=d&&String(d).match(/PT([\d.]+)S/);return m?Math.round(+m[1]):undefined};
+  function fromLocal(verb,object,result,ext){try{
+    const kind=(object.id.split('/xapi/')[1]||'').split('/')[0],key=decodeURIComponent(object.id.split('/').pop()),
+      name=object.definition&&object.definition.name?object.definition.name['es-ES']:key,r=result||{},ev=(ext||{})[XAPI.base+'/ext/huevo-evento'];
+    if(verb==='experienced'&&kind==='planta')return xapi.access('plantas/'+key,name);
+    if(verb==='experienced'&&kind==='recurso')return xapi.interact('recursos/'+key,name);
+    if(verb==='interacted'&&kind==='npc')return xapi.interact('personajes/'+key,name);
+    if(verb==='interacted'&&kind==='objeto')return xapi.interact('objetos/'+key,name);
+    if(verb==='interacted'&&kind==='huevo'&&(ev==='encontrado'||ev==='descarga'))return xapi.interact('huevos/'+key+(ev==='descarga'?'/descarga':''),name+(ev==='descarga'?' (descarga)':''));
+    if(verb==='asked'&&kind==='recurso')return xapi.interact('pistas/'+key.replace(/^pista-/,''),name);
+    if(verb==='answered'&&kind==='reto')return xapi.select('retos/'+key,name,r.response==null?'':r.response,r.success);
+    if((verb==='passed'||verb==='failed')&&kind==='reto')return xapi.complete('retos/'+key,name,{success:verb==='passed',score:r.score?r.score.raw:undefined,durationSec:secs(r.duration)});
+    if(verb==='completed'&&kind==='encargo')return xapi.complete('encargos/'+key,name,{score:r.score?r.score.raw:undefined});
+    if(verb==='completed'&&kind==='juego')return xapi.complete('',null,{score:r.score?r.score.raw:undefined});
+  }catch(e){console.warn('xAPI-SG',e)}}
+  /* progreso del encargo al terminar cada tarea (0 a 1) */
+  function taskDone(task){const ts=TASKS.filter(t=>t.enc===task.enc),enc=ENC.find(e=>e.id===task.enc);
+    xapi.progress('encargos/'+task.enc,enc?enc.name:task.enc,+(ts.filter(t=>isDone(t.id)).length/ts.length).toFixed(3))}
+  return {xapi,fromLocal,taskDone,LRS}
+})();
 
 /* ============ HUEVOS DE PASCUA ============
    Cinco objetos escondidos que aparecen DESPUÉS del Cartel oficial (encargo B), cada uno al
@@ -1140,7 +1206,7 @@ function runTask(task){
     if(!task.pz){completeTask(task,0);return}
     openPuzzle(task)})}
 function completeTask(task,pts){
-  const first=!isDone(task.id);if(first){save.done.push(task.id);eggAfterTask(task.id)}save.score+=pts;save.results[task.id]=pts;persist();updHud();
+  const first=!isDone(task.id);if(first){save.done.push(task.id);eggAfterTask(task.id);XSG.taskDone(task)}save.score+=pts;save.results[task.id]=pts;persist();updHud();
   const enc=ENC.find(e=>e.id===task.enc);const encNow=encDone(enc.id);
   if(first&&encNow)xlog('completed',xact('encargo',enc.id,enc.name),{completion:true,score:{raw:TASKS.filter(t=>t.enc===enc.id).reduce((a,t)=>a+(save.results[t.id]||0),0)}});
   if(first&&task.id==='Z2')xlog('completed',xact('juego','pixel-de-la-frontera','Píxel de la Frontera'),{completion:true,score:{raw:save.score,min:0,max:TASKS.filter(t=>t.pz).length*100,scaled:+(save.score/(TASKS.filter(t=>t.pz).length*100)).toFixed(3)}});
@@ -1251,7 +1317,7 @@ let tmpChar=save.char;
 function renderChars(){$('#charList').innerHTML=CHARS.map(c=>`<button class="char" data-id="${c.id}" aria-pressed="${tmpChar===c.id}"><canvas width="20" height="30" data-look="${c.id}"></canvas><span><h3>${c.name}</h3><span class="tag">${c.tag}</span><span class="perk">${c.perk}</span></span></button>`).join('');
   $$('.char canvas').forEach(c=>portrait(c,LOOKS[c.dataset.look]));
   $$('.char').forEach(b=>b.onclick=()=>{tmpChar=b.dataset.id;renderChars();$('#charOk').scrollIntoView({behavior:reduceMo()?'auto':'smooth',block:'center'})});$('#charOk').disabled=!tmpChar}
-function startGame(){if(!save.reg){save.reg=uuid();persist()}const firstTime=!save.introSeen&&save.done.length===0;xlog(firstTime?'initialized':'resumed',xact('juego','pixel-de-la-frontera','Píxel de la Frontera'));xlog('experienced',xact('planta',FLOORS[save.floor].code,FLOORS[save.floor].name));show('game');updHud();fitPlayer();P.x=firstTime&&save.floor===1?400:Math.max(60,Math.min(FW-60,save.x||165));P.y=GROUND-P.h;P.vx=P.vy=0;roombaX=(cur().roomba||[0])[0];paused=false;
+function startGame(){if(!save.reg){save.reg=uuid();persist()}const firstTime=!save.introSeen&&save.done.length===0;XSG.xapi.start();xlog(firstTime?'initialized':'resumed',xact('juego','pixel-de-la-frontera','Píxel de la Frontera'));xlog('experienced',xact('planta',FLOORS[save.floor].code,FLOORS[save.floor].name));show('game');updHud();fitPlayer();P.x=firstTime&&save.floor===1?400:Math.max(60,Math.min(FW-60,save.x||165));P.y=GROUND-P.h;P.vx=P.vy=0;roombaX=(cur().roomba||[0])[0];paused=false;
   if(!running){running=true;requestAnimationFrame(loop)}
   if(firstTime){save.introSeen=true;persist();say([['me','Primer día en Píxel de la Frontera. Huele a café y a pánico.'],['rosi','¡Hola, becario! Bienvenido. Sin café aquí no funciona nadie: la cafetera está al fondo, a la derecha.']])}}
 function afterLogin(){if(save.char)startGame();else{renderChars();show('chars')}}

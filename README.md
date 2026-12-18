@@ -21,7 +21,8 @@ Eres el becario de la agencia **Píxel de la Frontera** y tienes que preparar to
 ## Para el profesorado
 
 - **Panel de análisis:** el archivo `panel-profesorado-pixel-frontera.html` (se distribuye aparte) analiza los registros de la clase en tu navegador, sin subir nada a internet.
-- **Envío automático a un LRS (opcional):** en `index.html`, busca el bloque `const XAPI={endpoint:'',auth:'',base:...}` y rellena `endpoint` (la dirección del LRS, terminada en `/`) y `auth` (`'Basic ' + btoa('clave:secreto')`). Usa unas credenciales **solo de escritura**, porque quedan visibles en el código de la página.
+- **Envío al LRS de la UCA (INDESS):** mientras se juega, cada acción se envía al LRS de INDESS con el perfil xAPI-SG, identificando al jugador solo con su código anónimo (PF-…), sin nombre ni correo. Se configura en `index.html`, en el bloque `const XSG` (dirección, clave y secreto; `enabled:false` lo desactiva). La clave y el secreto quedan visibles en el código de la página, así que deben ser credenciales **solo de escritura**.
+- **Otro LRS (opcional):** el bloque `const XAPI={endpoint:'',auth:'',base:...}` envía el registro completo del juego, que incluye nombre y correo; déjalo vacío salvo que el consentimiento lo cubra.
 
 ## Publicar en GitHub Pages
 
